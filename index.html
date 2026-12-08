@@ -518,7 +518,7 @@ body:has(#loginPage:not(.hidden)){
 </div>
 <div id="registeredUserLoginPanel" class="hidden" style="margin-top:16px;width:min(100%,1080px);margin-left:auto;margin-right:auto">
 <style>
-#registeredLoginCards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-items:stretch}
+#registeredLoginCards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:stretch}
 #registeredLoginCards .registered-login-card{border:1px solid #d9e0eb;border-radius:5px;overflow:hidden;box-shadow:0 2px 5px #0001;background:#fff;min-width:0}
 #registeredLoginCards .registered-login-title{background:#31518e;color:#fff;min-height:62px;padding:12px;display:flex;align-items:center;gap:10px;font-size:13px;font-weight:800}
 #registeredLoginCards .registered-login-title .ico{font-size:24px;min-width:30px;text-align:center}
@@ -548,21 +548,12 @@ body:has(#loginPage:not(.hidden)){
     width:100%;max-width:none;margin:18px 0 0;
   }
   #loginPage:has(#registeredUserLoginPanel:not(.hidden)) #registeredLoginCards{
-    width:100%;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;
+    width:100%;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;
   }
   #loginPage:has(#registeredUserLoginPanel:not(.hidden)) #registeredLoginCards .registered-login-body{padding:18px;}
 }
 </style>
 <div id="registeredLoginCards">
- <section class="registered-login-card" onclick="activateRegisteredLogin('operator')">
-  <div class="registered-login-title"><span class="ico">🔑</span><span>Operator Login</span></div>
-  <div class="registered-login-body">
-   <label for="operatorLoginUser">Operator User ID (Mobile Number)</label><input id="operatorLoginUser" autocomplete="username" placeholder="Enter Operator User ID">
-   <label for="operatorLoginPass">Password</label><div class="registered-password-wrap"><input id="operatorLoginPass" type="password" autocomplete="current-password" placeholder="Password"><button type="button" class="m" onclick="toggleRegisteredPassword('operatorLoginPass',this)" aria-pressed="false">Show</button></div><div id="operatorLoginError" class="registered-login-error" role="alert"></div>
-   <button type="button" class="p" onclick="event.stopPropagation();submitRegisteredLogin('operator')">Sign In</button>
-   <button type="button" class="m" onclick="forgotRegisteredLogin('operator')">Forgot Password?</button>
-  </div>
- </section>
  <section class="registered-login-card" onclick="activateRegisteredLogin('district')">
   <div class="registered-login-title"><span class="ico">🏢</span><span>District Login</span></div>
   <div class="registered-login-body">
@@ -585,7 +576,7 @@ body:has(#loginPage:not(.hidden)){
 </div>
 <div id="loginMsg" class="small" style="color:#b91c1c;margin-top:8px"></div>
 <button type="button" class="m" style="width:100%;margin-top:10px" onclick="toggleRegisteredUserLogin(false)">Back</button>
-<div id="districtBox" class="hidden"><select id="loginDistrict"></select></div><select id="loginType" class="hidden" onchange="toggleLogin()"><option value="district">District Login</option><option value="admin">Admin Login</option><option value="operator">Operator Login</option></select><input id="username" class="hidden"><input id="password" class="hidden"><button id="forgotPasswordBtn" class="hidden" type="button" onclick="forgotPassword()">Forgot Password</button>
+<div id="districtBox" class="hidden"><select id="loginDistrict"></select></div><select id="loginType" class="hidden" onchange="toggleLogin()"><option value="district">District Login</option><option value="admin">Admin Login</option></select><input id="username" class="hidden"><input id="password" class="hidden"><button id="forgotPasswordBtn" class="hidden" type="button" onclick="forgotPassword()">Forgot Password</button>
 </div>
 </div>
 </div>
@@ -2164,14 +2155,14 @@ function syncDistrictLoginSelection(){
 }
 async function submitRegisteredLogin(type){
   const typeEl=document.getElementById("loginType"), user=document.getElementById("username"), pass=document.getElementById("password");
-  const button=document.querySelector('#registeredLoginCards .registered-login-card:nth-child('+(type==="operator"?1:type==="district"?2:3)+') button.p');
+  if(type!=="district"&&type!=="admin")return;
+  const button=document.querySelector('#registeredLoginCards .registered-login-card:nth-child('+(type==="district"?1:2)+') button.p');
   if(button && button.disabled)return;
   const originalLabel=button?button.textContent:"Sign In";
   if(button){button.disabled=true;button.textContent="लॉगीन होत आहे...";button.setAttribute("aria-busy","true");}
   setRegisteredLoginError(type,"लॉगीन होत आहे... कृपया प्रतीक्षा करा.");
   typeEl.value=type;
-  if(type==="operator") {user.value=document.getElementById("operatorLoginUser").value.trim();pass.value=document.getElementById("operatorLoginPass").value;}
-  else if(type==="district") {syncDistrictLoginSelection();user.value=document.getElementById("districtLoginUser").value.trim();pass.value=document.getElementById("districtLoginPass").value;}
+  if(type==="district") {syncDistrictLoginSelection();user.value=document.getElementById("districtLoginUser").value.trim();pass.value=document.getElementById("districtLoginPass").value;}
   else {user.value=document.getElementById("adminLoginUser").value.trim();pass.value=document.getElementById("adminLoginPass").value;}
   toggleLogin();
   try{
@@ -2188,9 +2179,9 @@ async function submitRegisteredLogin(type){
   }
 }
 function forgotRegisteredLogin(type){
+  if(type!=="district")return;
   document.getElementById("loginType").value=type;
-  if(type==="operator"){document.getElementById("username").value=document.getElementById("operatorLoginUser").value.trim();}
-  else if(type==="district"){syncDistrictLoginSelection();document.getElementById("username").value=document.getElementById("districtLoginUser").value.trim();}
+  if(type==="district"){syncDistrictLoginSelection();document.getElementById("username").value=document.getElementById("districtLoginUser").value.trim();}
   forgotPassword();
 }
 function populateRegisteredDistrictOptions(){
@@ -2241,6 +2232,8 @@ async function login(){
     return;
   }
   if(t==="operator"){
+    loginError("Operator Login उपलब्ध नाही. कृपया District Login किंवा Admin Login वापरा.");
+    return;
     const op=getOperatorAccounts().find(z=>z.mobile===u&&z.password===p);
     if(op&&!loginEnabled("operator:"+op.mobile)){loginError("Operator Login सध्या Disable आहे.");return}
     if(!op){loginError("Operator User ID / Password चुकीचे आहे.");return}
@@ -2298,7 +2291,7 @@ function restoreSession(){
     const raw=localStorage.getItem("maharashtraSessionV1");
     if(!raw)return false;
     const saved=JSON.parse(raw);
-    if(!saved||!["admin","district","operator"].includes(saved.type)||!saved.username)return false;
+    if(!saved||!["admin","district"].includes(saved.type)||!saved.username){clearPersistedSession();return false;}
     const lastActivityAt=Number(saved.lastActivityAt)||Number(saved.loginAt)||0;
     if(!lastActivityAt || Date.now()-lastActivityAt>=SESSION_TIMEOUT_MS){clearPersistedSession();return false}
     session=saved;
