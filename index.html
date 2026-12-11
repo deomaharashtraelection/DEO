@@ -1152,6 +1152,17 @@ function formFromCentralRow(row){
   return null;
 }
 
+function callGoogleSheetsMirror_(method, ...args){
+  return new Promise((resolve,reject)=>{
+    if(!window.google || !google.script || !google.script.run){
+      reject(new Error("Google Apps Script Web App context उपलब्ध नाही."));
+      return;
+    }
+    const runner = google.script.run.withSuccessHandler(resolve).withFailureHandler(reject);
+    runner[method](...args);
+  });
+}
+
 async function centralLoadForms(){
   if(!window.CENTRAL_DB_READY) return localForms();
   try{
@@ -1196,12 +1207,29 @@ async function centralLoadForms(){
     centralLastLiveRefreshAt = Date.now();
     return allForms;
   }catch(e){
-    console.error("Central forms load failed:",e);
-    window.CENTRAL_FORMS_LAST_ERROR = String((e && (e.message || e.details || e.hint || e.code)) || e || "Unknown database error");
-    showCentralDbStatus("⚠ Central Database Load झाला नाही: " + window.CENTRAL_FORMS_LAST_ERROR,false);
-    const fallbackForms = localForms();
-    centralFormsMemoryCache = fallbackForms;
-    return fallbackForms;
+    console.error("Supabase forms load failed; trying Google Sheets mirror:",e);
+    const supabaseError = String((e && (e.message || e.details || e.hint || e.code)) || e || "Unknown Supabase error");
+    try{
+      const mirror = await callGoogleSheetsMirror_("gsDualReadMirrorForms");
+      if(mirror && mirror.success && Array.isArray(mirror.forms)){
+        const local = localForms();
+        const merged = new Map();
+        local.forEach(x=>{ const ref=String(x && (x.reference || x.form_id || x.id) || ""); if(ref) merged.set(ref,x); });
+        mirror.forms.forEach(x=>{ const ref=String(x && (x.reference || x.form_id || x.id) || ""); if(ref) merged.set(ref,x); });
+        const all = Array.from(merged.values());
+        centralFormsMemoryCache = all;
+        try{ localStorage.setItem(KEY,JSON.stringify(all)); }catch(cacheError){}
+        showCentralDbStatus("✓ Google Sheets Mirror मधून डेटा लोड झाला",true);
+        return all;
+      }
+      throw new Error("Google Sheets mirror returned no valid data.");
+    }catch(sheetError){
+      window.CENTRAL_FORMS_LAST_ERROR = supabaseError + " | Sheets: " + String(sheetError.message || sheetError);
+      showCentralDbStatus("⚠ Supabase व Google Sheets दोन्ही Load अयशस्वी",false);
+      const fallbackForms = localForms();
+      centralFormsMemoryCache = fallbackForms;
+      return fallbackForms;
+    }
   }
 }
 
@@ -1213,7 +1241,6 @@ const centralPendingDeletes = new Set();
    Operator Registration save cannot consume the same queue concurrently. */
 let centralFormsSyncPromise = null;
 async function centralUpsertForms(a){
-  if(!window.CENTRAL_DB_READY) return false;
   if(centralFormsSyncPromise) return centralFormsSyncPromise;
   centralFormsSyncPromise = (async function(){
     try{
@@ -1221,17 +1248,32 @@ async function centralUpsertForms(a){
         const changedEntries = Array.from(centralPendingUpserts.entries());
         const deleteRefs = Array.from(centralPendingDeletes);
         const changed = changedEntries.map(entry=>entry[1]);
-        if(changed.length){
-          const rows = changed.map(centralRowFromForm);
-          const {error} = await window.centralDb.from(window.SUPABASE_CONFIG.table)
-            .upsert(rows,{onConflict:"reference"});
-          if(error) throw error;
+        let supabaseError = null;
+        if(window.CENTRAL_DB_READY && window.centralDb){
+          try{
+            if(changed.length){
+              const rows = changed.map(centralRowFromForm);
+              const {error} = await window.centralDb.from(window.SUPABASE_CONFIG.table)
+                .upsert(rows,{onConflict:"reference"});
+              if(error) throw error;
+            }
+            if(deleteRefs.length){
+              const {error} = await window.centralDb.from(window.SUPABASE_CONFIG.table)
+                .delete().eq("source","web_portal").in("reference",deleteRefs);
+              if(error) throw error;
+            }
+          }catch(err){ supabaseError = err; console.error("Supabase mirror write failed:",err); }
         }
-        if(deleteRefs.length){
-          const {error} = await window.centralDb.from(window.SUPABASE_CONFIG.table)
-            .delete().eq("source","web_portal").in("reference",deleteRefs);
-          if(error) throw error;
+        let sheetsResult = null;
+        try{
+          sheetsResult = await callGoogleSheetsMirror_("gsDualMirrorForms",changed,deleteRefs);
+        }catch(sheetError){
+          if(supabaseError) throw new Error("Supabase: " + (supabaseError.message || supabaseError) + " | Google Sheets: " + (sheetError.message || sheetError));
+          throw sheetError;
         }
+        if(supabaseError) throw new Error("Supabase write failed; Google Sheets mirror " + (sheetsResult && sheetsResult.success ? "saved successfully" : "also failed") + ". " + (supabaseError.message || supabaseError));
+        if(!window.CENTRAL_DB_READY) throw new Error("Google Sheets mirror saved, but Supabase is not connected; pending sync retained.");
+        if(!sheetsResult || !sheetsResult.success) throw new Error("Google Sheets mirror did not confirm save.");
         /* Remove only the exact queue entries that were just saved. Any newer
            edits made while the request was in flight remain queued for the next pass. */
         for(const [ref,form] of changedEntries){
@@ -1240,7 +1282,7 @@ async function centralUpsertForms(a){
         for(const ref of deleteRefs) centralPendingDeletes.delete(ref);
       }
       window.CENTRAL_FORMS_LAST_ERROR = "";
-      showCentralDbStatus("✓ Central Database Saved",true);
+      showCentralDbStatus("✓ Supabase / Google Sheets Sync पूर्ण",true);
       return true;
     }catch(e){
       window.CENTRAL_FORMS_LAST_ERROR = String((e && (e.message || e.details || e.hint || e.code)) || e || "Unknown database error");
